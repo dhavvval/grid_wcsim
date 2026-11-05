@@ -1,0 +1,3 @@
+manifests/
+*.tar.gz
+__pycache__/
