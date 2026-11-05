@@ -12,8 +12,9 @@ EOF
 HOSTNAME=$(hostname -f) 
 GRIDUSER="dajana"            
 
-# Argument passed through job submission 
+# Arguments passed through job submission
 PART_NAME=$1
+SEED=$3
 
 # Create a dummy log file in the output directory
 DUMMY_OUTPUT_FILE=${CONDOR_DIR_OUTPUT}/${JOBSUBJOBID}_dummy_output 
@@ -28,6 +29,12 @@ rm WCSim.tar.gz
 
 cd WCSim/build
 
+# the tarball carries the CCinc beam macro; this label's AmBe macro replaces it
+cp -f $CONDOR_DIR_INPUT/WCSim.mac WCSim.mac
+echo "md5 of WCSim and WCSim.mac:" >> ${DUMMY_OUTPUT_FILE}
+md5sum WCSim WCSim.mac >> ${DUMMY_OUTPUT_FILE}
+echo "" >> ${DUMMY_OUTPUT_FILE}
+
 echo "current directory:" >> ${DUMMY_OUTPUT_FILE}
 pwd >> ${DUMMY_OUTPUT_FILE}
 echo "" >> ${DUMMY_OUTPUT_FILE}
@@ -40,9 +47,10 @@ echo "-------------------" >> ${DUMMY_OUTPUT_FILE}
 cat WCSim.mac >> ${DUMMY_OUTPUT_FILE}
 echo "" >> ${DUMMY_OUTPUT_FILE}
 
-# generate random seed
+# per-job seed from send.py
 echo "random seed:" >> ${DUMMY_OUTPUT_FILE}
-let "a=$RANDOM"
+if [ -z "${SEED}" ]; then echo "ERROR: no seed passed" >> ${DUMMY_OUTPUT_FILE}; exit 1; fi
+a=${SEED}
 b="/WCSim/random/seed"
 echo "$b $a" >> macros/setRandomParameters.mac
 echo "$b $a" >> ${DUMMY_OUTPUT_FILE}
@@ -67,7 +75,7 @@ ls /cvmfs/singularity.opensciencegrid.org >> ${DUMMY_OUTPUT_FILE}
 echo "" >> ${DUMMY_OUTPUT_FILE}
 
 # Setup singularity container 
-singularity exec -B/srv:/srv /cvmfs/singularity.opensciencegrid.org/anniesoft/wcsim\:latest/ $CONDOR_DIR_INPUT/wcsim_container.sh $PART_NAME
+singularity exec -B/srv:/srv /cvmfs/singularity.opensciencegrid.org/anniesoft/wcsim\:latest/ $CONDOR_DIR_INPUT/wcsim_container.sh $PART_NAME ${JOBSUBJOBID}
 
 
 # cleanup and move files to $CONDOR_OUTPUT after leaving singularity environment
