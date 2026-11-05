@@ -16,6 +16,7 @@ PART_NAME=$1
 # copy of this script predating the second argument would ignore it and silently run the tarball's
 # own /run/beamOn, so both scripts refuse to proceed unless this string is present.
 BEAMON=$2
+SEED=$3
 
 # Create a dummy log file in the output directory
 DUMMY_OUTPUT_FILE=${CONDOR_DIR_OUTPUT}/${JOBSUBJOBID}_dummy_output 
@@ -47,7 +48,7 @@ echo "" >> ${DUMMY_OUTPUT_FILE}
 
 # generate random seed
 echo "random seed:" >> ${DUMMY_OUTPUT_FILE}
-let "a=$RANDOM"
+if [ -n "${SEED}" ]; then a=${SEED}; else let "a=$RANDOM"; fi
 b="/WCSim/random/seed"
 echo "$b $a" >> macros/setRandomParameters.mac
 echo "$b $a" >> ${DUMMY_OUTPUT_FILE}

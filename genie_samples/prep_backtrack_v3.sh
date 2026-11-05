@@ -66,6 +66,18 @@ grep -qE "^/mygen/generator[[:space:]]+beam" "${BUILD}/WCSim.mac" \
   || fail "${BUILD}/WCSim.mac is not using /mygen/generator beam"
 echo "  ok: WCSim.mac has SaveTracksOnDemand true, one /run/beamOn line, generator beam"
 
+# On the worker /exp is not mounted, so WCSim's RPATH misses and the TARBALL's
+# build/libWCSimRoot.so + libWCSimRoot_rdict.pcm are loaded. CMake copies the source-dir
+# WCSimRootDict_rdict.pcm into build/ on every build; after the ToolAnalysis-side lib
+# rebuild that file is the ROOT 6.24 dictionary, and every job then segfaults writing the
+# first event (15 kB wcsim_N.root). Seen 2026-09-25 on all 40 productionv3fix jobs.
+SRC_PCM="${WCSIM_LOC}/WCSim/WCSim/WCSimRootDict_rdict.pcm"
+if [ -f "${SRC_PCM}" ] && cmp -s "${SRC_PCM}" "${BUILD}/libWCSimRoot_rdict.pcm" \
+   && grep -aq "__cxx11" "${WCSIM_LOC}/WCSim/WCSim/libWCSimRoot.so"; then
+  fail "build/libWCSimRoot_rdict.pcm is the ToolAnalysis-side (ROOT 6.24) dictionary -- restore the WCSim-side one"
+fi
+echo "  ok: build/libWCSimRoot_rdict.pcm is not the ToolAnalysis-side dictionary"
+
 # wcsim_container.sh:50 copies wcsim_0.root out unconditionally. A stale one means a crashed
 # job still ships a plausible-looking file.
 if [ -e "${BUILD}/wcsim_0.root" ]; then
@@ -114,13 +126,16 @@ echo "=== 3. tar + stage to pnfs scratch ==="
 # destination and same three files as tar_wcsim.py, just with excludes.
 INPUT_PATH="${PNFS_SCRATCH}/WCSim_grid/genie_samples/"
 STAGE_TMP="$(mktemp -d)"
+mkdir -p "${STAGE_TMP}/prov/WCSim"
+python3 "${WCSIM_LOC}/AmBeNeutronsAnalysis/src/ambe/provenance.py" snapshot --tag WCSim.tar.gz \
+    --out-file "${STAGE_TMP}/prov/WCSim/PROVENANCE.json"
 
 tar -czf "${STAGE_TMP}/WCSim.tar.gz" -C "${WCSIM_LOC}" \
     --exclude='WCSim/WCSim/.git' \
     --exclude='WCSim/bt_artifacts_20ev' \
     --exclude='*.bak' \
     --exclude='__pycache__' \
-    WCSim
+    WCSim -C "${STAGE_TMP}/prov" WCSim/PROVENANCE.json
 echo "  built $(du -h "${STAGE_TMP}/WCSim.tar.gz" | cut -f1) tarball"
 
 mkdir -p "${INPUT_PATH}"

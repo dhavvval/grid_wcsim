@@ -13,7 +13,12 @@ LOCAL_TARBALL = os.path.join(BASE_DIR, 'WCSim.tar.gz')
 
 print('\ntar-ing WCSim for grid submission...\n')
 os.system('rm -rf ' + LOCAL_TARBALL)
-os.system('tar -czvf ' + LOCAL_TARBALL + ' -C ' + WCSIM_LOC + ' WCSim')
+PROV_DIR = os.path.join(BASE_DIR, 'prov_staging')
+os.system('rm -rf ' + PROV_DIR + '; mkdir -p ' + PROV_DIR + '/WCSim')
+os.system('python3 ' + WCSIM_LOC + '/AmBeNeutronsAnalysis/src/ambe/provenance.py snapshot --tag WCSim.tar.gz --out-file '
+          + PROV_DIR + '/WCSim/PROVENANCE.json')
+os.system('tar -czvf ' + LOCAL_TARBALL + ' -C ' + WCSIM_LOC + ' WCSim -C ' + PROV_DIR + ' WCSim/PROVENANCE.json')
+os.system('rm -rf ' + PROV_DIR)
 
 print('\nStaging to pnfs scratch...\n')
 os.system('mkdir -p ' + INPUT_PATH)

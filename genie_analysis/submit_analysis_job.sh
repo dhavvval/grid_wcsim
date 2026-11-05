@@ -9,7 +9,7 @@
 set -euo pipefail
 
 RUN=$1            # file number N
-PRODSRC=$2        # productionv2 | collab | testv2 | productionv3
+PRODSRC=$2        # productionv2 | collab | testv2 | productionv3 | world | v3fix | v3fixworld
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${REPO_ROOT}/config.sh"
@@ -34,7 +34,7 @@ export INPUT_PATH="${PNFS_SCRATCH}/Analysis_grid/genie_analysis/"
 # GENIE files (LoadGenieEvent reads gntp.N for truth matching). The world volume was
 # generated from its OWN GENIE production (interactions throughout the hall, not just the
 # tank), so it has a separate directory.
-if [[ "${PRODSRC}" == "world" ]]; then
+if [[ "${PRODSRC}" == "world" || "${PRODSRC}" == "v3fixworld" ]]; then
   export GENIE=/pnfs/annie/persistent/simulations/genie3/G1810a0211a/standardv1.0/world/
 else
   export GENIE=/pnfs/annie/persistent/simulations/genie3/G1810a0211a/standardv1.0/tank/
@@ -49,6 +49,10 @@ elif [[ "${PRODSRC}" == "productionv3" ]]; then
   WCSIM_DIR="${PNFS_PERSISTENT}/output/genie_wcsim_tank/productionv3/tank"
 elif [[ "${PRODSRC}" == "world" ]]; then
   WCSIM_DIR="${PNFS_PERSISTENT}/output/genie_wcsim_world/productionv3/world"
+elif [[ "${PRODSRC}" == "v3fix" ]]; then
+  WCSIM_DIR="${PNFS_PERSISTENT}/output/genie_wcsim_tank/productionv3fix/tank"
+elif [[ "${PRODSRC}" == "v3fixworld" ]]; then
+  WCSIM_DIR="${PNFS_PERSISTENT}/output/genie_wcsim_world/productionv3fix/world"
 else
   WCSIM_DIR="${PNFS_PERSISTENT}/output/genie_wcsim_tank/${PRODSRC}"
 fi
@@ -74,6 +78,14 @@ if [[ "${PRODSRC}" == "productionv3" ]]; then
 elif [[ "${PRODSRC}" == "world" ]]; then
   # Own fmvmrd/ subdir: the inputs dir already holds the WCSim jobs' *_dummy_output files.
   OUTPUT_FOLDER="${PNFS_PERSISTENT}/output/genie_wcsim_world/productionv3/world/fmvmrd/"
+  TAG="world"
+elif [[ "${PRODSRC}" == "v3fix" ]]; then
+  # productionv3 rerun with the WCSim directParentID sort fix, same GENIE parts and seeds
+  OUTPUT_FOLDER="${PNFS_PERSISTENT}/output/genie_wcsim_tank/productionv3fix/tank/fmvmrd/"
+  TAG="v3fix"
+elif [[ "${PRODSRC}" == "v3fixworld" ]]; then
+  # TAG stays "world": analysis_container.sh picks the world toolchain from it
+  OUTPUT_FOLDER="${PNFS_PERSISTENT}/output/genie_wcsim_world/productionv3fix/world/fmvmrd/"
   TAG="world"
 else
   OUTPUT_FOLDER="${PNFS_PERSISTENT}/output/genie_wcsim_tank/gridtest/"
