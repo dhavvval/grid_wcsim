@@ -1,6 +1,9 @@
 #!/bin/bash
-# Submit ONE ambe feature-extraction grid job for file number N.
-#   usage: sh submit_ambe_job.sh <N>
+# Submit ONE ambe grid job.
+#   usage: sh submit_ambe_job.sh features <N>
+#          sh submit_ambe_job.sh capture <run> <tag> <group>
+# capture: `ambe mc capture` on row group <group> of <run> (capture_<run>.tar, staged by
+# tar_ambe_env.py --capture-runs); shard parquets go to output/ambe_capture/<run>/.
 #
 # Runs the standalone Python pipeline (ambe mc process && ambe mc features) on
 # ANNIEEvent_cc_neutrino_<N>.root, copies <N>__cluster_features.parquet back.
@@ -9,7 +12,12 @@
 # no nested singularity, no EB_BC_TA.
 set -euo pipefail
 
-RUN=$1            # file number N
+MODE=$1
+case "${MODE}" in
+  features) RUN=$2 ;;
+  capture)  CRUN=$2; TAG=$3; GROUP=$4 ;;
+  *) echo "usage: submit_ambe_job.sh features <N> | capture <run> <tag> <group>" >&2; exit 2 ;;
+esac
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${REPO_ROOT}/config.sh"
@@ -22,37 +30,41 @@ mkdir -p "${XDG_CACHE_HOME}" "${TMPDIR}"
 # Staging area populated by tar_ambe_env.py
 export INPUT_PATH="${PNFS_SCRATCH}/Analysis_grid/ambe_analysis/"
 
-# The ANNIEEvent ROOT inputs the feature jobs read (Stage-0 grid outputs).
-ROOT_DIR="${PNFS_PERSISTENT}/output/genie_wcsim_tank/gridtest"
-ROOT_FILE="${ROOT_DIR}/ANNIEEvent_cc_neutrino_${RUN}.root"
-
-# Output dir for the per-file feature parquets (the gather step concats these).
-OUTPUT_FOLDER="${PNFS_PERSISTENT}/output/ambe_features/"
+if [[ "${MODE}" == "capture" ]]; then
+  JOB_INPUT="${INPUT_PATH}/capture_${CRUN}.tar"
+  OUTPUT_FOLDER="${PNFS_PERSISTENT}/output/ambe_capture/${CRUN}/"
+  ARGS="capture ${CRUN} ${TAG} ${GROUP}"
+  RES="--memory=4000MB --expected-lifetime=6h --disk=6GB"
+else
+  # The ANNIEEvent ROOT inputs the feature jobs read (Stage-0 grid outputs).
+  JOB_INPUT="${PNFS_PERSISTENT}/output/genie_wcsim_tank/gridtest/ANNIEEvent_cc_neutrino_${RUN}.root"
+  # Output dir for the per-file feature parquets (the gather step concats these).
+  OUTPUT_FOLDER="${PNFS_PERSISTENT}/output/ambe_features/"
+  ARGS="features ${RUN}"
+  # Env tarball + source + ROOT (~24MB) + unpacked venv on /srv; per-file OPTICS is minutes.
+  RES="--memory=4000MB --expected-lifetime=4h --disk=12GB"
+fi
 mkdir -p "$OUTPUT_FOLDER"
 
-if [[ ! -f "$ROOT_FILE" ]]; then
-  echo "ERROR: input not found: $ROOT_FILE" >&2
+if [[ ! -f "$JOB_INPUT" ]]; then
+  echo "ERROR: input not found: $JOB_INPUT" >&2
   exit 1
 fi
 
 echo ""
-echo "submitting ambe feature job: N=${RUN}"
-echo "  input:  ${ROOT_FILE}"
+echo "submitting ambe job: ${ARGS}"
+echo "  input:  ${JOB_INPUT}"
 echo "  output: ${OUTPUT_FOLDER}"
 echo ""
 
-# Env tarball ~1.5GB + source + ROOT (~24MB) + unpacked venv (~3.2GB) on /srv.
-# OPTICS is the heavy CPU step but per-file it's minutes. Give comfortable head-room.
 # Default --singularity-image is fnal-wn-el9 (no flag needed); we rely on it.
 jobsub_submit \
-  --memory=4000MB \
-  --expected-lifetime=4h \
-  --disk=12GB \
+  ${RES} \
   -G annie \
   --blacklist=Omaha,Swan,Wisconsin,SU-ITS,RAL \
   -f "${INPUT_PATH}/ambe_env.tar.gz" \
   -f "${INPUT_PATH}/ambe_src.tar.gz" \
   -f "${INPUT_PATH}/ambe_container.sh" \
-  -f "${ROOT_FILE}" \
+  -f "${JOB_INPUT}" \
   -d OUTPUT "$OUTPUT_FOLDER" \
-  file://"${INPUT_PATH}/run_ambe_job.sh" "${RUN}"
+  file://"${INPUT_PATH}/run_ambe_job.sh" ${ARGS}

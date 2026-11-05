@@ -8,7 +8,20 @@
 # Per-file training would fit each model on ~2-3 clusters of noise and bias the
 # result. This script's job ends at the per-file cluster_features parquet.
 
-PART_NAME=$1
+#
+# Capture mode: `bash ambe_container.sh capture <run> <tag> <group>` runs
+#   ambe mc capture --config <run config> $(<tag>.args) --groups <group> --tag <tag>_all_g<group>
+# on capture_<run>.tar (staged by tar_ambe_env.py --capture-runs) and leaves the three
+# shard parquets in the job dir; `mc capture --merge-shards --tag <tag>_all` joins them.
+# A tar staged with --capture-unit capture (AmBe MC) takes <group> as a shards.txt name
+# (position label or g<i>) and leaves capture_truth_{clusters,captures}__<tag>_<group>.
+
+MODE=$1
+case "${MODE}" in
+  features) PART_NAME=$2 ;;
+  capture)  RUN=$2; TAG=$3; GROUP=$4; PART_NAME="${RUN}_${TAG}_g${GROUP}" ;;
+  *) echo "usage: ambe_container.sh features <N> | capture <run> <tag> <group>"; exit 2 ;;
+esac
 LOG="ambe_log_${PART_NAME}.txt"
 touch "${LOG}"
 
@@ -33,6 +46,37 @@ ${VENV_PY} -c "import numpy,pandas,uproot,awkward,sklearn,pyarrow; \
 if [[ $? -ne 0 ]]; then
   echo "FATAL: venv imports failed in container — ABI/version mismatch." >> "${LOG}"
   exit 3
+fi
+
+if [[ "${MODE}" == "capture" ]]; then
+  tar -xf "capture_${RUN}.tar"
+  [[ -f unit ]] || { echo "FATAL: capture_${RUN}.tar has no unit file (restage with tar_ambe_env.py)" >> "${LOG}"; exit 7; }
+  UNIT=$(cat unit)
+  sed -i "s|__WORK__|${WORK}|g" config.yaml "args/${TAG}.args"
+  mkdir -p "out/${RUN}/parquet"
+  for f in parquet/*.parquet; do ln -s "${WORK}/${f}" "out/${RUN}/parquet/"; done
+  if [[ "${UNIT}" == "capture" ]]; then
+    # GROUP is a shard name of shards.txt: a position label or g<row group>
+    ROWS=$(awk -v s="${GROUP}" '$1==s{print $2}' shards.txt)
+    [[ -z "${ROWS}" ]] && { echo "FATAL: shard ${GROUP} not in shards.txt" >> "${LOG}"; exit 7; }
+    SHARD="${TAG}_${GROUP}"; BASES="capture_truth_clusters capture_truth_captures"; SUFFIX=""
+  else
+    ROWS="${GROUP}"
+    SHARD="${TAG}_all_g${GROUP}"; BASES="truth_object_clusters truth_objects truth_event_multiplicity"; SUFFIX="_plurality"
+  fi
+  echo "=== ambe mc capture ${RUN} ${SHARD} (unit ${UNIT}, groups ${ROWS}): $(cat args/${TAG}.args) ===" >> "${LOG}"
+  ${VENV_PY} -m ambe.cli mc capture --config config.yaml $(cat "args/${TAG}.args") \
+    --groups "${ROWS}" --tag "${SHARD}" >> "${LOG}" 2>&1
+  rc=$?
+  echo "capture rc: ${rc}" >> "${LOG}"
+  [[ ${rc} -ne 0 ]] && { echo "FATAL: capture failed" >> "${LOG}"; exit 4; }
+  for b in ${BASES}; do
+    f="out/${RUN}/parquet/${RUN}__${b}__${SHARD}${SUFFIX}.parquet"
+    [[ -f "${f}" ]] || { echo "ERROR: ${f} not produced" >> "${LOG}"; exit 6; }
+    cp "${f}" "${WORK}/"
+  done
+  echo "shard parquets ready: ${SHARD}" >> "${LOG}"
+  exit 0
 fi
 
 # --- synthesize a single-file pipeline config (no /exp, no /pnfs at runtime) ---
