@@ -1,0 +1,6 @@
+verbosity 1
+OverlayFile configfiles/AmBeWF/BeamCluster_6256_dtho.root
+TreeName Event
+HitStore WaveformMCHits
+Seed 0
+TimeOffset 0

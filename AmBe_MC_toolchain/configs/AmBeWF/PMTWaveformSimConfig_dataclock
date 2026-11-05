@@ -1,0 +1,8 @@
+verbosity 0
+PMTParameterFile configfiles/AmBeWF/PMTWaveformLognormFit_TimeSmearing.csv
+useTimeSmearing 1
+Prewindow 80
+ReadoutWindow 200
+T0Offset 25
+TimeShift 1074
+MakeDebugFile 0

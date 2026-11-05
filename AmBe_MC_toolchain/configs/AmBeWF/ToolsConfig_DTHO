@@ -1,0 +1,23 @@
+myLoadGeometry LoadGeometry ./configfiles/LoadGeometry/LoadGeometryConfig
+myLoadWCSim LoadWCSim ./configfiles/AmBeWF/LoadWCSimConfig
+myLoadWCSimLAPPD LoadWCSimLAPPD ./configfiles/AmBeWF/LoadWCSimLAPPDConfig
+#myLoadGenieEvent LoadGenieEvent ./configfiles/AmBeWF/LoadGenieEventConfig
+myMCParticleProperties MCParticleProperties ./configfiles/AmBeWF/MCParticlePropertiesConfig
+myMCRecoEventLoader MCRecoEventLoader ./configfiles/AmBeWF/MCRecoEventLoaderConfig
+
+myDigitBuilder DigitBuilder ./configfiles/AmBeWF/DigitBuilderConfig
+
+myTimeClustering TimeClustering configfiles/AmBeWF/TimeClusteringConfig
+myFindMrdTracks FindMrdTracks configfiles/AmBeWF/FindMrdTracksConfig
+myPMTWaveformSim PMTWaveformSim configfiles/AmBeWF/PMTWaveformSimConfig_dataclock
+myPhaseIIADCHitFinder PhaseIIADCHitFinder configfiles/AmBeWF/PhaseIIADCHitFinderConfig
+myDummyTriggerHitsOverlay DummyTriggerHitsOverlay configfiles/AmBeWF/DummyTriggerHitsOverlayConfig
+myClusterFinder ClusterFinder ./configfiles/AmBeWF/ClusterFinderConfig
+myClusterClassifiers ClusterClassifiers ./configfiles/AmBeWF/ClusterClassifiersConfig
+myEventSelector EventSelector ./configfiles/AmBeWF/EventSelectorConfig
+#myCNNImage CNNImage ./configfiles/AmBeWF/CNNImageConfig
+#myRingCounting PythonScript configfiles/AmBeWF/RingCountingConfig
+myBackTracker BackTracker configfiles/AmBeWF/BackTrackerConfig
+myANNIEEventTreeMaker ANNIEEventTreeMaker ./configfiles/AmBeWF/ANNIEEventTreeMakerConfig
+#myAssignBunchTimingMC AssignBunchTimingMC ./configfiles/AmBeWF/AssignBunchTimingMCConfig
+#myPhaseIITreeMaker PhaseIITreeMaker ./configfiles/AmBeWF/PhaseIITreeMakerConfig

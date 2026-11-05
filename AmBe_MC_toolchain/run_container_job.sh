@@ -4,10 +4,25 @@
 
 JOB_TAG=$1
 JOB_ID=${2:-nojobid}   # unique per submission -- see grid_job.sh
+shift; [ $# -gt 0 ] && shift
 
-# ****************************************************** #
-TA_folder=EB_BC_TA             # adjust accordingly!
-# ****************************************************** #
+# Remaining arguments: either the legacy positional PMT mask, or named key=value
+# pairs (mask=, ta=, chain=, cfgdir=, overlay=) so an empty mask cannot shift the others.
+PMT_MASK=""            # empty = keep LoadWCSimConfig PMTMask
+OVERLAY=""             # pass-2 chain: DummyTriggerHitsOverlay OverlayFile
+TA_folder=EB_BC_TA
+TOOLCHAIN=configfiles/BeamClusterAnalysisMC/ToolChainConfig_AmBe
+CFG_DIR=configfiles/BeamClusterAnalysisMC
+for a in "$@"; do
+    case "$a" in
+        mask=*)   PMT_MASK=${a#mask=} ;;
+        ta=*)     TA_folder=${a#ta=} ;;
+        chain=*)  TOOLCHAIN=${a#chain=} ;;
+        cfgdir=*) CFG_DIR=${a#cfgdir=} ;;
+        overlay=*) OVERLAY=${a#overlay=} ;;
+        *)        PMT_MASK=$a ;;
+    esac
+done
 
 LOGFILE=/srv/logfile_${JOB_TAG}_${JOB_ID}.txt
 touch ${LOGFILE}
@@ -63,14 +78,14 @@ while read -r RUN FILE_INDEX FILE_RANGE PHYSICS LAPPD OUTNAME; do
     ln -sf /srv/${PHYSICS} ${STAGED}
     ln -sf /srv/${LAPPD}   ${STAGED_LAPPD}
 
-    python3 /srv/config_AmBe.py ${STAGED} ${STAGED_LAPPD} /srv/${OUTNAME} >> ${LOGFILE} 2>&1
+    python3 /srv/config_AmBe.py --config-dir ${CFG_DIR} ${OVERLAY:+--overlay ${OVERLAY}} ${STAGED} ${STAGED_LAPPD} /srv/${OUTNAME} ${PMT_MASK} >> ${LOGFILE} 2>&1
     if [ $? -ne 0 ]; then
         echo "  SKIPPED: config_AmBe.py failed" >> ${LOGFILE}
         N_FAIL=$((N_FAIL+1))
         continue
     fi
 
-    ./Analyse configfiles/BeamClusterAnalysisMC/ToolChainConfig_AmBe >> ${LOGFILE} 2>&1
+    ./Analyse ${TOOLCHAIN} >> ${LOGFILE} 2>&1
 
     if [ -f /srv/${OUTNAME} ]; then
         echo "  OK ($(stat -c%s /srv/${OUTNAME}) bytes)" >> ${LOGFILE}

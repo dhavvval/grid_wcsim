@@ -7,7 +7,19 @@ JOB_TAG=$1
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${REPO_ROOT}/config.sh"
 
-export INPUT_PATH="${PNFS_SCRATCH}/WCSim_grid/AmBe_MC_toolchain"
+# Chain selection from main.py --chain (defaults = the parametric chain and its staged files).
+STAGE_SUBDIR=${STAGE_SUBDIR:-AmBe_MC_toolchain}
+TARBALL=${TARBALL:-AmBeToolAnalysis_grid.tar.gz}
+export INPUT_PATH="${PNFS_SCRATCH}/WCSim_grid/${STAGE_SUBDIR}"
+
+# Named worker arguments only when a chain sets them, so a default submission still matches
+# the worker scripts already staged for the parametric productions.
+if [ -n "${TA_FOLDER:-}" ]; then
+    WORKER_ARGS="mask=${PMT_MASK} tarball=${TARBALL} ta=${TA_FOLDER} chain=${TOOLCHAIN} cfgdir=${CONFIG_DIR}"
+    [ -n "${OVERLAY:-}" ] && WORKER_ARGS="${WORKER_ARGS} overlay=${OVERLAY}"
+else
+    WORKER_ARGS="${PMT_MASK}"
+fi
 
 if [ -z "$OUTPUT_FOLDER" ]; then
     echo "ERROR: OUTPUT_FOLDER not set (submit via main.py)"
@@ -15,10 +27,10 @@ if [ -z "$OUTPUT_FOLDER" ]; then
 fi
 mkdir -p "$OUTPUT_FOLDER"
 
-# jobsub's cache must stay off /nashome -- the home quota there is full and a
-# full cache dir makes the submission fail with an unrelated-looking error.
-export XDG_CACHE_HOME="${PNFS_SCRATCH}/.cache"
-export TMPDIR="${PNFS_SCRATCH}/.tmp"
+# jobsub's cache must stay off /nashome (home quota is full) AND off pnfs: dCache is
+# write-once, so htgettoken's keycache rewrite fails or hangs (genie_analysis/submit_analysis_job.sh).
+export XDG_CACHE_HOME="${EXP_BASE}/.cache"
+export TMPDIR="${EXP_BASE}/.tmp"
 mkdir -p "$XDG_CACHE_HOME" "$TMPDIR"
 
 # Attach the wcsim files, their lappd companions and the manifest.
@@ -39,14 +51,13 @@ jobsub_submit \
     --expected-lifetime=6h \
     --disk=10GB \
     -G annie \
-    --resource-provides=usage_model=OFFSITE \
     --blacklist=Omaha,Swan,Wisconsin,RAL \
     $PART_FILES \
     -f ${INPUT_PATH}/run_container_job.sh \
     -f ${INPUT_PATH}/config_AmBe.py \
-    -f ${INPUT_PATH}/AmBeToolAnalysis_grid.tar.gz \
+    -f ${INPUT_PATH}/${TARBALL} \
     -d OUTPUT "$OUTPUT_FOLDER" \
-    file://${INPUT_PATH}/grid_job.sh AmBe_MC_${JOB_TAG}
+    file://${INPUT_PATH}/grid_job.sh AmBe_MC_${JOB_TAG} ${WORKER_ARGS}
 
 echo "job name is: AmBe_MC_${JOB_TAG}"
 echo ""

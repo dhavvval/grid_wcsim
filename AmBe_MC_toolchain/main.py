@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-from config import PNFS_PERSISTENT, PNFS_SCRATCH
+from config import EXP_BASE, PNFS_PERSISTENT, PNFS_SCRATCH
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -26,16 +26,37 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # worker needs travels via pnfs, no exceptions.
 MANIFEST_STAGE_DIR = PNFS_SCRATCH + '/WCSim_grid/AmBe_MC_toolchain/manifests'
 
+# --chain: what the worker runs. 'parametric' is the chain of the productionv2/v3fix/dead15
+# ntuples (dev EB_BC_TA, ClusterFinder on 35 ns MCHits). 'wf_nosmear' is EB_BC_TA_pr/full with
+# the configs/AmBeWF overlay: UseDigitSmearedTime 0, PMTWaveformSim jitter, PhaseIIADCHitFinder,
+# ClusterFinder 20 ns / 5 hits on WaveformMCHits. Each chain has its own pnfs stage folder.
+# 'wf_dtho' (pass 2) is wf_nosmear in the data clock (PMTWaveformSim TimeShift 1074) plus
+# DummyTriggerHitsOverlay with the dummy run given by --overlay-run.
+CHAINS = {
+    'parametric': dict(stage='AmBe_MC_toolchain', tarball='AmBeToolAnalysis_grid.tar.gz',
+                       ta='', toolchain='', cfgdir='', suffix=''),
+    'wf_nosmear': dict(stage='AmBe_MC_toolchain_wf', tarball='AmBeToolAnalysis_wf_grid.tar.gz',
+                       ta='EB_BC_TA_pr_full', toolchain='configfiles/AmBeWF/ToolChainConfig',
+                       cfgdir='configfiles/AmBeWF', suffix='_wf_nosmear'),
+    'wf_dtho': dict(stage='AmBe_MC_toolchain_wf_dtho', tarball='AmBeToolAnalysis_wf_dtho_grid.tar.gz',
+                    ta='EB_BC_TA_pr_full', toolchain='configfiles/AmBeWF/ToolChainConfig_DTHO',
+                    cfgdir='configfiles/AmBeWF', suffix='_wf_nosmear_dataclock_dtho{overlay}'),
+}
+
+# --overlay-run: dummy-trigger run overlaid by the wf_dtho chain. Only 6256 (LAPPD off, no LAPPD
+# light leak) is used and packed in the tarball (user 10/30).
+OVERLAY_RUNS = {'6256': 'LAPPD off'}
+OVERLAY_FILE = 'configfiles/AmBeWF/BeamCluster_{run}_dtho.root'
+
 '''@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@'''
 
 ''' Please modify the following to reflect your working directory '''
 
 # The AmBe WCSim production: 25 port/z directories, 50 physics files each,
 # 1000 events per file. Every directory repeats the SAME 50 filenames.
-WCSIM_FILE_PATH = (PNFS_PERSISTENT
-                   + '/AmBe_Neutron_ExpSpecturm_WCSim/productionv2/QE_1.50')
-
-OUTPUT_FOLDER = PNFS_PERSISTENT + '/output/AmBe_MC_toolchain/productionv2/QE_1.50'
+# Both are set from the required --production argument in main().
+WCSIM_FILE_PATH = None
+OUTPUT_FOLDER = None
 
 # 50 files x ~26 s/file measured on the gpvm => ~25 min of toolchain per job.
 FILES_PER_JOB = 50
@@ -44,9 +65,16 @@ FILES_PER_JOB = 50
 
 # Physics files are wcsim_<first>_<last>.root; each has a wcsim_lappd_<first>_<last>.root
 # companion. Match the physics file only -- the lappd_ prefix must not slip through.
+EVENTS_PER_FILE = 1000
 FILE_PATTERN = re.compile(r"^wcsim_(\d+)_(\d+)\.root$")
 
 SUBMISSION_SCRIPT = os.path.join(HERE, "submit_grid_job.sh")
+
+# --pmt-mask: (LoadWCSimConfig PMTMask override, output production suffix)
+PMT_MASKS = {
+    'ta11': ('', ''),
+    'doc15': ('configfiles/LoadWCSim/DeadPMTIDs_p2v7.txt', '_dead15'),
+}
 
 # The port/z label ordering IS the run-number mapping baked into every output
 # tree (label index = position below, 1-based). Append new labels, never
@@ -131,12 +159,12 @@ def scan_label(label):
             if m:
                 found.append((int(m.group(1)), entry.name, m.group(1) + '_' + m.group(2)))
 
-    # Sort by first event number so the file index is reproducible across
-    # resubmissions -- dCache scandir order is not.
     found.sort()
 
     out = []
-    for file_index, (_first, name, file_range) in enumerate(found):
+    for first, name, file_range in found:
+        # the WCSim job index, so the run number does not depend on which files exist yet
+        file_index = first // EVENTS_PER_FILE
         physics = os.path.join(d, name)
         lappd = os.path.join(d, 'wcsim_lappd_%s.root' % file_range)
         if not os.path.isfile(lappd):
@@ -150,7 +178,7 @@ def already_done(label, file_range):
     return os.path.isfile(os.path.join(output_dir(label), output_name(label, file_range)))
 
 
-def write_manifest(label, batch, job_tag):
+def write_manifest(label, batch, job_tag, stage_dir=MANIFEST_STAGE_DIR, stage=True):
     """One line per file:
         run  file_index  file_range  physics_basename  lappd_basename  output_name
 
@@ -168,8 +196,10 @@ def write_manifest(label, batch, job_tag):
                 output_name(label, file_range)))
 
     # Stage to pnfs and hand back THAT path -- see MANIFEST_STAGE_DIR above.
-    os.makedirs(MANIFEST_STAGE_DIR, exist_ok=True)
-    staged = os.path.join(MANIFEST_STAGE_DIR, name)
+    if not stage:
+        return path
+    os.makedirs(stage_dir, exist_ok=True)
+    staged = os.path.join(stage_dir, name)
     if os.path.exists(staged):      # dCache forbids overwriting
         os.remove(staged)
     shutil.copyfile(path, staged)
@@ -178,6 +208,18 @@ def write_manifest(label, batch, job_tag):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--production', required=True,
+                    help='WCSim production to process, e.g. productionv3fix')
+    ap.add_argument('--pmt-mask', required=True, choices=sorted(PMT_MASKS),
+                    help='ta11: LoadWCSimConfig as is; doc15: the 15 documented '
+                         'OFF PMTs, output to <production>_dead15')
+    ap.add_argument('--chain', default='parametric', choices=sorted(CHAINS),
+                    help='worker toolchain; wf_nosmear writes <production>_wf_nosmear[_dead15] '
+                         'and uses its own stage folder WCSim_grid/AmBe_MC_toolchain_wf; '
+                         'wf_dtho (pass 2) needs --overlay-run and stages to AmBe_MC_toolchain_wf_dtho')
+    ap.add_argument('--overlay-run', default=None, choices=sorted(OVERLAY_RUNS),
+                    help='wf_dtho only: dummy run to overlay (6256, LAPPD off); '
+                         'output <production>_wf_nosmear_dataclock_dtho<run>[_dead15]')
     ap.add_argument('--labels', nargs='+', default=LABELS,
                     help='port/z labels to submit (default: all 25)')
     ap.add_argument('--files-per-job', type=int, default=FILES_PER_JOB)
@@ -187,23 +229,43 @@ def main():
                     help='resubmit files whose output already exists, deleting '
                          'the existing ntuple first (dCache cannot overwrite)')
     ap.add_argument('--dry-run', action='store_true',
-                    help='build manifests and print the submissions, submit nothing')
+                    help='build manifests locally and print the submissions; writes nothing '
+                         'to pnfs and submits nothing')
     args = ap.parse_args()
+
+    global WCSIM_FILE_PATH, OUTPUT_FOLDER
+    chain = dict(CHAINS[args.chain])
+    if ('{overlay}' in chain['suffix']) != (args.overlay_run is not None):
+        sys.exit('--overlay-run is required for --chain wf_dtho and only allowed there')
+    if args.overlay_run:
+        chain['suffix'] = chain['suffix'].format(overlay=args.overlay_run)
+    stage_root = PNFS_SCRATCH + '/WCSim_grid/' + chain['stage']
+    WCSIM_FILE_PATH = (PNFS_PERSISTENT + '/AmBe_Neutron_ExpSpecturm_WCSim/'
+                       + args.production + '/QE_1.50')
+    mask_file, out_suffix = PMT_MASKS[args.pmt_mask]
+    OUTPUT_FOLDER = (PNFS_PERSISTENT + '/output/AmBe_MC_toolchain/'
+                     + args.production + chain['suffix'] + out_suffix + '/QE_1.50')
+    if not os.path.isdir(WCSIM_FILE_PATH):
+        sys.exit('No WCSim production at ' + WCSIM_FILE_PATH)
 
     for label in args.labels:
         if label not in LABEL_INDEX:
             sys.exit('Unknown label %r -- it must appear in LABELS so it gets a '
                      'stable run number.' % label)
 
-    os.makedirs(OUTPUT_FOLDER, exist_ok=True)
-    write_label_map(OUTPUT_FOLDER)
-    # One output directory per port position, mirroring the input layout.
-    for label in args.labels:
-        os.makedirs(output_dir(label), exist_ok=True)
+    if not args.dry_run:
+        os.makedirs(OUTPUT_FOLDER, exist_ok=True)
+        write_label_map(OUTPUT_FOLDER)
+        # One output directory per port position, mirroring the input layout.
+        for label in args.labels:
+            os.makedirs(output_dir(label), exist_ok=True)
 
     print('\ninput:  ' + WCSIM_FILE_PATH)
     print('output: ' + OUTPUT_FOLDER + '/<label>/')
-    print('labels: %d, files/job: %d\n' % (len(args.labels), args.files_per_job))
+    print('labels: %d, files/job: %d' % (len(args.labels), args.files_per_job))
+    if args.overlay_run:
+        print('overlay: %s (%s)' % (OVERLAY_FILE.format(run=args.overlay_run), OVERLAY_RUNS[args.overlay_run]))
+    print('')
 
     print('Scanning...\n')
     jobs = []
@@ -242,12 +304,18 @@ def main():
         print('\nNothing to do.\n')
         return
 
+    if not args.dry_run:
+        subprocess.run(['python3', EXP_BASE + '/AmBeNeutronsAnalysis/src/ambe/provenance.py',
+                        'snapshot', '--tag', 'ta_' + args.production + chain['suffix'],
+                        '--out', stage_root + '/provenance',
+                        '--tarball', stage_root + '/' + chain['tarball']])
+
     total_files = sum(len(b) for _, b in jobs)
     print('\n--> %d jobs covering %d files\n' % (len(jobs), total_files))
 
     for label, batch in jobs:
         job_tag = '%s_sub%03d' % (label, batch[0][3])
-        manifest = write_manifest(label, batch, job_tag)
+        manifest = write_manifest(label, batch, job_tag, stage_root + '/manifests', not args.dry_run)
 
         # Every file in a job comes from ONE label directory, so the basenames
         # staged on the worker cannot collide.
@@ -262,6 +330,15 @@ def main():
         env = os.environ.copy()
         env['PROCESSED_FILES_PATH'] = ':'.join(attach)
         env['OUTPUT_FOLDER'] = output_dir(label)
+        env['PMT_MASK'] = mask_file
+        env['STAGE_SUBDIR'] = chain['stage']
+        env['TARBALL'] = chain['tarball']
+        if chain['ta']:
+            env['TA_FOLDER'] = chain['ta']
+            env['TOOLCHAIN'] = chain['toolchain']
+            env['CONFIG_DIR'] = chain['cfgdir']
+        if args.overlay_run:
+            env['OVERLAY'] = OVERLAY_FILE.format(run=args.overlay_run)
 
         print('Submitting %s (%d files) -> %s/' % (job_tag, len(batch), label))
         if args.dry_run:

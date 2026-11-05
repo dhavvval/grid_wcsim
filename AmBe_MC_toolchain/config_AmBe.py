@@ -14,7 +14,12 @@ does) so that the physics settings stay exactly what Dajana tuned on the login
 node -- edit the configs in EB_BC_TA and the change propagates to the grid with
 no edit here.
 
-usage: config_AmBe.py <wcsim_file> <lappd_file> <output_file>
+usage: config_AmBe.py [--config-dir DIR] [--overlay FILE] <wcsim_file> <lappd_file> <output_file> [<pmt_mask_file>]
+
+With a 4th argument, LoadWCSimConfig PMTMask is also repointed. --config-dir selects
+the config set (default configfiles/BeamClusterAnalysisMC; the waveform chain uses
+configfiles/AmBeWF). --overlay FILE repoints DummyTriggerHitsOverlayConfig OverlayFile
+(pass-2 chain only).
 """
 
 import sys
@@ -62,13 +67,29 @@ def set_directive(path, key, value):
 
 
 def main():
-    if len(sys.argv) != 4:
+    values = sys.argv[1:]
+    config_dir = CONFIG_DIR
+    if "--config-dir" in values:
+        i = values.index("--config-dir")
+        config_dir = values[i + 1]
+        del values[i:i + 2]
+    overlay = None
+    if "--overlay" in values:
+        i = values.index("--overlay")
+        overlay = values[i + 1]
+        del values[i:i + 2]
+    if len(values) not in (3, 4):
         raise SystemExit(__doc__)
 
-    values = sys.argv[1:4]
+    targets = list(TARGETS)
+    if len(values) == 4:
+        targets.append(("LoadWCSimConfig", "PMTMask"))
+    if overlay is not None:
+        targets.append(("DummyTriggerHitsOverlayConfig", "OverlayFile"))
+        values.append(overlay)
 
-    for (cfg, key), value in zip(TARGETS, values):
-        path = os.path.join(CONFIG_DIR, cfg)
+    for (cfg, key), value in zip(targets, values):
+        path = os.path.join(config_dir, cfg)
         if not os.path.isfile(path):
             raise SystemExit("config_AmBe.py: missing config file %s" % path)
         set_directive(path, key, value)
