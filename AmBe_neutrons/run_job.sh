@@ -15,6 +15,7 @@ GRIDUSER="dajana"
 # Arguments passed through job submission
 PART_NAME=$1
 SEED=$3
+VEC=$4
 
 # Create a dummy log file in the output directory
 DUMMY_OUTPUT_FILE=${CONDOR_DIR_OUTPUT}/${JOBSUBJOBID}_dummy_output 
@@ -34,6 +35,15 @@ cp -f $CONDOR_DIR_INPUT/WCSim.mac WCSim.mac
 echo "md5 of WCSim and WCSim.mac:" >> ${DUMMY_OUTPUT_FILE}
 md5sum WCSim WCSim.mac >> ${DUMMY_OUTPUT_FILE}
 echo "" >> ${DUMMY_OUTPUT_FILE}
+
+# muon tagger sample: this job's nuance vectors, read by the macro as muons.vec
+if [ -n "${VEC}" ]; then
+    if [ ! -f $CONDOR_DIR_INPUT/${VEC} ]; then echo "ERROR: missing ${VEC}" >> ${DUMMY_OUTPUT_FILE}; exit 1; fi
+    cp -f $CONDOR_DIR_INPUT/${VEC} muons.vec
+    echo "muons.vec from ${VEC}:" >> ${DUMMY_OUTPUT_FILE}
+    md5sum muons.vec >> ${DUMMY_OUTPUT_FILE}
+    echo "" >> ${DUMMY_OUTPUT_FILE}
+fi
 
 echo "current directory:" >> ${DUMMY_OUTPUT_FILE}
 pwd >> ${DUMMY_OUTPUT_FILE}

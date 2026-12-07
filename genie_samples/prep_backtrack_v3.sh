@@ -44,6 +44,139 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# --tuning-point NAME QERATIO ANGULAR_CE [--stage]: the MC-tuning build (worktree WCSim/WCSim-tuning, build
+# WCSim/build-tuning) for grid_wcsim/AmBe_neutrons/send.py --tuning-point. One tarball per scan point; only
+# macros/tuning_parameters.mac differs (QEratio = QEratioWB = QERATIO, PMTAngularCE, PMTCheckOverlaps 0, PMTtilt 0).
+# Tagger stays out (IncludeAmBeTagger not set). Output TUNE_OUT/NAME/WCSim.tar.gz (+ .md5, PROVENANCE.json).
+if [ "${1:-}" = "--tuning-point" ]; then
+  NAME="${2:?point name}"; QER="${3:?QEratio}"; ACE="${4:?angular CE 0/1}"
+  TUNE_OUT="${TUNE_OUT:-/exp/annie/data/users/dajana/mc-tuning/tarballs}/${NAME}"
+  TUNE_PNFS="${PNFS_SCRATCH}/WCSim_grid/mctune/${NAME}"
+  TSRC="${WCSIM_LOC}/WCSim/WCSim-tuning"; TBLD="${WCSIM_LOC}/WCSim/build-tuning"
+  echo "=== tuning-point ${NAME} 1. preflight ==="
+  [ -x "${TBLD}/WCSim" ] || fail "no WCSim executable at ${TBLD}/WCSim"
+  for s in PMTAngularCE PMTCheckOverlaps PMTwiseQEFile; do grep -aq "/WCSim/tuning/${s}" "${TBLD}/WCSim" || fail "${TBLD}/WCSim has no /WCSim/tuning/${s} -- rebuild"; done
+  for f in libWCSimRoot.so libWCSimRoot_rdict.pcm pulsecharacteristics.root macros/tuning_parameters.mac macros/jobOptions.mac; do
+    [ -f "${TBLD}/${f}" ] || fail "missing ${TBLD}/${f}"; done
+  for f in libWCSimRoot.so WCSimRootDict_rdict.pcm; do [ -f "${TSRC}/${f}" ] || fail "missing ${TSRC}/${f}"; done
+  for f in libWCSimRoot.so libWCSimRoot_rdict.pcm; do
+    if grep -aq "__cxx11" "${TBLD}/${f}"; then fail "${TBLD}/${f} is the ToolAnalysis-side (ROOT 6.24) build"; fi; done
+  if grep -qE '^[[:space:]]*/WCSim/AmBe/IncludeAmBeTagger[[:space:]]+true' "${TBLD}/macros/jobOptions.mac"; then fail "tagger is on in jobOptions.mac"; fi
+  case "${ACE}" in 0|1) ;; *) fail "ANGULAR_CE must be 0 or 1";; esac
+  STAGE_TMP="$(mktemp -d)"; P="${STAGE_TMP}/pt/WCSim/build"; mkdir -p "${P}/macros" "${STAGE_TMP}/prov/WCSim" "${TUNE_OUT}"
+  cp "${WCSIM_LOC}/WCSim/build/sourceme" "${P}/sourceme"
+  grep -q '_WCSIM_BUILD' "${P}/sourceme" || fail "sourceme does not point at the tarball's own build"
+  cp "${REPO_ROOT}/AmBe_neutrons/AmBe_spectrum.dat" "${P}/AmBe_spectrum.dat"
+  TP="${P}/macros/tuning_parameters.mac"; cp "${TBLD}/macros/tuning_parameters.mac" "${TP}"
+  sed -i -E "s|^/WCSim/tuning/QEratio[[:space:]].*|/WCSim/tuning/QEratio ${QER}\t\t# tuning point ${NAME}|; s|^/WCSim/tuning/QEratioWB[[:space:]].*|/WCSim/tuning/QEratioWB ${QER}\t\t# unused in WCSimWCSD (commented out); kept = QEratio|; s|^/WCSim/tuning/PMTAngularCE[[:space:]].*|/WCSim/tuning/PMTAngularCE ${ACE}|" "${TP}"
+  for pat in "^/WCSim/tuning/QEratio[[:space:]]+${QER}([[:space:]]|$)" "^/WCSim/tuning/QEratioWB[[:space:]]+${QER}([[:space:]]|$)" "^/WCSim/tuning/PMTAngularCE[[:space:]]+${ACE}([[:space:]]|$)" \
+             '^/WCSim/tuning/PMTCheckOverlaps[[:space:]]+0([[:space:]]|$)' '^/WCSim/tuning/PMTtilt[[:space:]]+0([[:space:]]|$)' '^/WCSim/tuning/PMTwiseQE[[:space:]]+0([[:space:]]|$)'; do
+    [ "$(grep -cE "${pat}" "${TP}")" = "1" ] || fail "tuning_parameters.mac needs exactly one line matching ${pat}"
+  done
+  echo "  ok: WCSim $(md5sum "${TBLD}/WCSim" | cut -c1-8), QEratio ${QER}, PMTAngularCE ${ACE}, PMTCheckOverlaps 0, PMTtilt 0, tagger off"
+  echo "=== tuning-point ${NAME} 2. tar ==="
+  python3 "${WCSIM_LOC}/AmBeNeutronsAnalysis/src/ambe/provenance.py" snapshot --tag "WCSim.tar.gz mctune ${NAME}" \
+      --out-file "${STAGE_TMP}/prov/WCSim/PROVENANCE.json"
+  tar -czf "${STAGE_TMP}/WCSim.tar.gz" -C "${WCSIM_LOC}/WCSim" \
+      --exclude='WCSim-tuning/.git' --exclude='build-tuning/closure' --exclude='build-tuning/tuningtest' --exclude='build-tuning/CMakeFiles' \
+      --exclude='build-tuning/macros/tuning_parameters.mac' --exclude='*.bak' --exclude='__pycache__' --exclude='.mcp.json' \
+      --exclude='build-tuning/*.root' --exclude='build-tuning/*.log' \
+      --transform='s#^WCSim-tuning#WCSim/WCSim#;s#^build-tuning#WCSim/build#' \
+      WCSim-tuning build-tuning \
+      -C "${TBLD}" --transform='s#^pulsecharacteristics.root#WCSim/build/pulsecharacteristics.root#' pulsecharacteristics.root \
+      -C "${STAGE_TMP}/pt" WCSim/build/sourceme WCSim/build/AmBe_spectrum.dat WCSim/build/macros/tuning_parameters.mac \
+      -C "${STAGE_TMP}/prov" WCSim/PROVENANCE.json
+  TARBALL="${STAGE_TMP}/WCSim.tar.gz"
+  BAD_ROOT=$(tar -tzf "${TARBALL}" | grep -E '^WCSim/build/[^/]*\.root$' | grep -v '^WCSim/build/pulsecharacteristics\.root$' || true)
+  [ -z "${BAD_ROOT}" ] || fail "tarball has stale build outputs: ${BAD_ROOT}"
+  [ "$(tar -xzOf "${TARBALL}" WCSim/build/WCSim | md5sum | cut -d' ' -f1)" = "$(md5sum "${TBLD}/WCSim" | cut -d' ' -f1)" ] \
+      || fail "tarball WCSim executable differs from ${TBLD}/WCSim"
+  [ "$(tar -tzf "${TARBALL}" | grep -cx 'WCSim/build/macros/tuning_parameters.mac' || true)" = "1" ] || fail "tarball must hold exactly one tuning_parameters.mac"
+  tar -xzOf "${TARBALL}" WCSim/build/macros/tuning_parameters.mac | cmp -s - "${TP}" || fail "tarball tuning_parameters.mac is not the point's"
+  tar -tzf "${TARBALL}" > "${STAGE_TMP}/list.txt"
+  for f in WCSim/build/sourceme WCSim/build/AmBe_spectrum.dat WCSim/build/pulsecharacteristics.root WCSim/WCSim/libWCSimRoot.so WCSim/WCSim/cont_dat WCSim/PROVENANCE.json; do
+    grep -q "^${f}/\?$" "${STAGE_TMP}/list.txt" || fail "tarball lacks ${f}"; done
+  cp "${TARBALL}" "${TUNE_OUT}/WCSim.tar.gz"; cp "${STAGE_TMP}/prov/WCSim/PROVENANCE.json" "${TUNE_OUT}/PROVENANCE.json"; cp "${TP}" "${TUNE_OUT}/tuning_parameters.mac"
+  ( cd "${TUNE_OUT}" && md5sum WCSim.tar.gz > WCSim.tar.gz.md5 )
+  echo "  built ${TUNE_OUT}/WCSim.tar.gz ($(du -h "${TUNE_OUT}/WCSim.tar.gz" | cut -f1), md5 $(cut -d' ' -f1 "${TUNE_OUT}/WCSim.tar.gz.md5"))"
+  if [ "${5:-}" = "--stage" ]; then
+    echo "=== tuning-point ${NAME} 3. stage to ${TUNE_PNFS} ==="
+    mkdir -p "${TUNE_PNFS}"; rm -f "${TUNE_PNFS}/WCSim.tar.gz"
+    cp "${TUNE_OUT}/WCSim.tar.gz" "${TUNE_PNFS}/WCSim.tar.gz" || fail "could not stage the tarball"
+    [ "$(stat -c%s "${TUNE_OUT}/WCSim.tar.gz")" = "$(stat -c%s "${TUNE_PNFS}/WCSim.tar.gz")" ] || fail "staged tarball truncated"
+    echo "  ok: staged $(stat -c%s "${TUNE_PNFS}/WCSim.tar.gz") bytes"
+  fi
+  exit 0
+fi
+
+# --ambe-tagger [--stage]: the AmBe-tagger build for grid_wcsim/AmBe_neutrons/send.py --tagger-sample.
+# Builds WCSim.tar.gz (+ .md5, PROVENANCE.json inside) into TAGGER_OUT; --stage also copies it to pnfs.
+if [ "${1:-}" = "--ambe-tagger" ]; then
+  TAGGER_OUT="${TAGGER_OUT:-/exp/annie/data/users/dajana/wcsim_tagger_work/tarball}"
+  TAGGER_PNFS="${PNFS_SCRATCH}/WCSim_grid/ambe_tagger"
+  SRC="${WCSIM_LOC}/WCSim/WCSim"
+  echo "=== ambe-tagger 1. preflight ==="
+  [ -x "${BUILD}/WCSim" ] || fail "no WCSim executable at ${BUILD}/WCSim"
+  grep -aq "/WCSim/AmBe/TaggerSelfTrigger" "${BUILD}/WCSim" || fail "${BUILD}/WCSim has no TaggerSelfTrigger command -- rebuild"
+  grep -aq "/WCSimIO/SaveTracksOnDemand" "${BUILD}/WCSim" || fail "${BUILD}/WCSim has no SaveTracksOnDemand command"
+  for f in libWCSimRoot.so libWCSimRoot_rdict.pcm WCSimRootDict_rdict.pcm sourceme AmBe_spectrum.dat pulsecharacteristics.root; do
+    [ -f "${BUILD}/${f}" ] || fail "missing ${BUILD}/${f}"
+  done
+  for f in libWCSimRoot.so libWCSimRoot_rdict.pcm WCSimRootDict_rdict.pcm; do
+    if grep -aq "__cxx11" "${BUILD}/${f}"; then fail "${BUILD}/${f} is the ToolAnalysis-side (ROOT 6.24) build"; fi
+  done
+  cmp -s "${BUILD}/libWCSimRoot_rdict.pcm" "${BUILD}/WCSimRootDict_rdict.pcm" || fail "the two build/ pcm files differ"
+  grep -q '_WCSIM_BUILD' "${BUILD}/sourceme" || fail "${BUILD}/sourceme does not point at the tarball's own build (stock container lib would load)"
+  cmp -s "${BUILD}/AmBe_spectrum.dat" "${REPO_ROOT}/AmBe_neutrons/AmBe_spectrum.dat" || fail "build/AmBe_spectrum.dat is not Steven's spectrum from AmBe_neutrons/"
+  JO="${BUILD}/macros/jobOptions.mac"
+  for pat in '^/WCSim/AmBe/IncludeAmBeTagger[[:space:]]+true' '^/WCSim/AmBe/TaggerPosition[[:space:]]+0[[:space:]]+0[[:space:]]+0[[:space:]]+cm' \
+             '^/WCSim/AmBe/TaggerRotation[[:space:]]+0[[:space:]]+0[[:space:]]+0[[:space:]]+deg' '^/WCSim/AmBe/TaggerSelfTrigger[[:space:]]+true'; do
+    [ "$(grep -cE "${pat}" "${JO}")" = "1" ] || fail "${JO} needs exactly one line matching ${pat}"
+  done
+  for m in ambe_tagger_gamma44_exactpos.mac ambe_tagger_neutron.mac ambe_tagger_neutron_cone.mac ambe_tagger_muon_plane.mac ambe_tagger_muon_CRY.mac; do
+    cmp -s "${BUILD}/macros/${m}" "${SRC}/macros/${m}" || fail "build/macros/${m} differs from (or is missing in) ${SRC}/macros"
+  done
+  for f in wcsim_0.root wcsim_lappd_0.root muons.vec; do
+    [ ! -e "${BUILD}/${f}" ] || fail "stale ${BUILD}/${f} -- a failed job would ship it"
+  done
+  echo "  ok: WCSim $(md5sum "${BUILD}/WCSim" | cut -c1-8), libWCSimRoot.so $(md5sum "${BUILD}/libWCSimRoot.so" | cut -c1-8), pcm $(md5sum "${BUILD}/libWCSimRoot_rdict.pcm" | cut -c1-8), tagger + self-trigger on"
+
+  echo "=== ambe-tagger 2. tar ==="
+  STAGE_TMP="$(mktemp -d)"
+  mkdir -p "${STAGE_TMP}/prov/WCSim" "${TAGGER_OUT}"
+  python3 "${WCSIM_LOC}/AmBeNeutronsAnalysis/src/ambe/provenance.py" snapshot --tag WCSim.tar.gz \
+      --out-file "${STAGE_TMP}/prov/WCSim/PROVENANCE.json"
+  tar -czf "${STAGE_TMP}/WCSim.tar.gz" -C "${WCSIM_LOC}" \
+      --exclude='WCSim/WCSim/.git' --exclude='WCSim/bt_artifacts_20ev' --exclude='*.bak' --exclude='__pycache__' \
+      --exclude='WCSim/build/*.png' --exclude='WCSim/build/ambe_gamma44_refsource_200ev*.root' \
+      --exclude='WCSim/build/refsource.root' --exclude='.mcp.json' \
+      --exclude='WCSim/WCSim-tuning' --exclude='WCSim/build-tuning' --exclude='WCSim/WCSim-scratch-*' --exclude='WCSim/build-scratch-*' \
+      WCSim -C "${STAGE_TMP}/prov" WCSim/PROVENANCE.json
+  TARBALL="${STAGE_TMP}/WCSim.tar.gz"
+  BAD_ROOT=$(tar -tzf "${TARBALL}" | grep -E '^WCSim/build/[^/]*\.root$' | grep -v '^WCSim/build/pulsecharacteristics\.root$' || true)
+  [ -z "${BAD_ROOT}" ] || fail "tarball has stale build outputs: ${BAD_ROOT}"
+  [ "$(tar -xzOf "${TARBALL}" WCSim/build/WCSim | md5sum | cut -d' ' -f1)" = "$(md5sum "${BUILD}/WCSim" | cut -d' ' -f1)" ] \
+      || fail "tarball WCSim executable differs from ${BUILD}/WCSim"
+  tar -xzOf "${TARBALL}" WCSim/build/macros/jobOptions.mac | grep -qE '^/WCSim/AmBe/TaggerSelfTrigger[[:space:]]+true' \
+      || fail "tarball jobOptions.mac lacks TaggerSelfTrigger true"
+  tar -tzf "${TARBALL}" | grep -qx 'WCSim/PROVENANCE.json' || fail "tarball has no WCSim/PROVENANCE.json"
+  cp "${TARBALL}" "${TAGGER_OUT}/WCSim.tar.gz"
+  cp "${STAGE_TMP}/prov/WCSim/PROVENANCE.json" "${TAGGER_OUT}/PROVENANCE.json"
+  ( cd "${TAGGER_OUT}" && md5sum WCSim.tar.gz > WCSim.tar.gz.md5 )
+  echo "  built ${TAGGER_OUT}/WCSim.tar.gz ($(du -h "${TAGGER_OUT}/WCSim.tar.gz" | cut -f1), md5 $(cut -d' ' -f1 "${TAGGER_OUT}/WCSim.tar.gz.md5"))"
+  echo "  set TAGGER_TARBALL_MD5 in AmBe_neutrons/send.py to that md5"
+
+  if [ "${2:-}" = "--stage" ]; then
+    echo "=== ambe-tagger 3. stage to ${TAGGER_PNFS} ==="
+    mkdir -p "${TAGGER_PNFS}"
+    rm -f "${TAGGER_PNFS}/WCSim.tar.gz"
+    cp "${TAGGER_OUT}/WCSim.tar.gz" "${TAGGER_PNFS}/WCSim.tar.gz" || fail "could not stage the tarball"
+    [ "$(stat -c%s "${TAGGER_OUT}/WCSim.tar.gz")" = "$(stat -c%s "${TAGGER_PNFS}/WCSim.tar.gz")" ] || fail "staged tarball truncated"
+    echo "  ok: staged $(stat -c%s "${TAGGER_PNFS}/WCSim.tar.gz") bytes"
+  fi
+  exit 0
+fi
+
 echo "=== 1. preflight ==="
 
 [ -x "${BUILD}/WCSim" ] || fail "no WCSim executable at ${BUILD}/WCSim"
