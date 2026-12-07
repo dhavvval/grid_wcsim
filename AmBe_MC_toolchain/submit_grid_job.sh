@@ -51,7 +51,7 @@ jobsub_submit \
     --expected-lifetime=6h \
     --disk=10GB \
     -G annie \
-    --blacklist=Omaha,Swan,Wisconsin,RAL \
+    --blacklist=Omaha,Swan,Wisconsin,RAL,UChicago \
     $PART_FILES \
     -f ${INPUT_PATH}/run_container_job.sh \
     -f ${INPUT_PATH}/config_AmBe.py \

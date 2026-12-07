@@ -220,6 +220,10 @@ def main():
     ap.add_argument('--overlay-run', default=None, choices=sorted(OVERLAY_RUNS),
                     help='wf_dtho only: dummy run to overlay (6256, LAPPD off); '
                          'output <production>_wf_nosmear_dataclock_dtho<run>[_dead15]')
+    ap.add_argument('--tuning-point', default=None,
+                    help='MC-tuning scan point (e.g. qe1p20_ce1): input <production>/<point>/<label> '
+                         '(AmBe_neutrons/send.py --tuning-point layout), output '
+                         'output/AmBe_MC_toolchain/mctune/<production>/<point><chain suffix>[_dead15]/<label>')
     ap.add_argument('--labels', nargs='+', default=LABELS,
                     help='port/z labels to submit (default: all 25)')
     ap.add_argument('--files-per-job', type=int, default=FILES_PER_JOB)
@@ -240,11 +244,17 @@ def main():
     if args.overlay_run:
         chain['suffix'] = chain['suffix'].format(overlay=args.overlay_run)
     stage_root = PNFS_SCRATCH + '/WCSim_grid/' + chain['stage']
-    WCSIM_FILE_PATH = (PNFS_PERSISTENT + '/AmBe_Neutron_ExpSpecturm_WCSim/'
-                       + args.production + '/QE_1.50')
     mask_file, out_suffix = PMT_MASKS[args.pmt_mask]
-    OUTPUT_FOLDER = (PNFS_PERSISTENT + '/output/AmBe_MC_toolchain/'
-                     + args.production + chain['suffix'] + out_suffix + '/QE_1.50')
+    if args.tuning_point:
+        WCSIM_FILE_PATH = (PNFS_PERSISTENT + '/AmBe_Neutron_ExpSpecturm_WCSim/'
+                           + args.production + '/' + args.tuning_point)
+        OUTPUT_FOLDER = (PNFS_PERSISTENT + '/output/AmBe_MC_toolchain/mctune/' + args.production + '/'
+                         + args.tuning_point + chain['suffix'] + out_suffix)
+    else:
+        WCSIM_FILE_PATH = (PNFS_PERSISTENT + '/AmBe_Neutron_ExpSpecturm_WCSim/'
+                           + args.production + '/QE_1.50')
+        OUTPUT_FOLDER = (PNFS_PERSISTENT + '/output/AmBe_MC_toolchain/'
+                         + args.production + chain['suffix'] + out_suffix + '/QE_1.50')
     if not os.path.isdir(WCSIM_FILE_PATH):
         sys.exit('No WCSim production at ' + WCSIM_FILE_PATH)
 
@@ -306,7 +316,8 @@ def main():
 
     if not args.dry_run:
         subprocess.run(['python3', EXP_BASE + '/AmBeNeutronsAnalysis/src/ambe/provenance.py',
-                        'snapshot', '--tag', 'ta_' + args.production + chain['suffix'],
+                        'snapshot', '--tag', 'ta_' + args.production
+                        + ('_' + args.tuning_point if args.tuning_point else '') + chain['suffix'],
                         '--out', stage_root + '/provenance',
                         '--tarball', stage_root + '/' + chain['tarball']])
 
@@ -315,6 +326,9 @@ def main():
 
     for label, batch in jobs:
         job_tag = '%s_sub%03d' % (label, batch[0][3])
+        if args.tuning_point:
+            # manifests of all points share one pnfs folder and are read at job start
+            job_tag = args.tuning_point + '_' + job_tag
         manifest = write_manifest(label, batch, job_tag, stage_root + '/manifests', not args.dry_run)
 
         # Every file in a job comes from ONE label directory, so the basenames
