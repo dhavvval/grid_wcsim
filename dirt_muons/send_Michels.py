@@ -2,6 +2,9 @@ import os
 import sys
 import time
 import random
+import argparse
+import hashlib
+import json
 
 # Submit dirt muons to simulate beam-realistic Michel electrons
 # The jobs will sample the dirt muon txt file which is pulled from GENIE muons that only pass the FMV + Tank (no MRD) geometry in the WORLD samples
@@ -29,6 +32,48 @@ events_per_job = 500
 ####################
 N_jobs = 1000
 ####################
+
+# --tuning-point: MC-tuning scan point (tarball from genie_samples/prep_backtrack_v3.sh --tuning-point, the same one
+# the AmBe points use). Same muon list and WCSim seeds at every point; tank dark noise off by default because the
+# data-driven beam dark-noise overlay is added in ToolAnalysis. Without --tuning-point nothing below changes.
+TUNING_POINTS = ('qe1p20_ce1', 'qe1p40_ce1', 'qe1p60_ce1', 'qe1p40_ce0')
+TUNING_TARBALL_LOCAL = '/exp/annie/data/users/dajana/mc-tuning/tarballs/'
+TUNING_PNFS_INPUT = f"{PNFS_SCRATCH}/WCSim_grid/mctune/"
+TUNING_OUTPUT = '/pnfs/annie/persistent/users/dajana/output/dirt_muons/mctune/'
+TUNING_SAMPLE_SEED = 20261204
+TUNING_SEED_BASE = 500000
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--tuning-point', choices=TUNING_POINTS)
+parser.add_argument('--production', help='output subdir for --tuning-point, e.g. stage1')
+parser.add_argument('--n-jobs', type=int)
+parser.add_argument('--events-per-job', type=int)
+parser.add_argument('--jobs', type=int, nargs='+', help='subset of job indices to stage/submit (default: all)')
+parser.add_argument('--sample-seed', type=int, help='seed of the muon resampling (default: unseeded; --tuning-point: %d)' % TUNING_SAMPLE_SEED)
+parser.add_argument('--tank-dark', choices=('wcsim', 'off'), help='tank dark noise (default: wcsim; --tuning-point: off)')
+parser.add_argument('--macro-dir', help='only write <dir>/<first>_<last>/WCSim.mac and sampling.json; stages and submits nothing')
+parser.add_argument('--lifetime', default='6h')
+args = parser.parse_args()
+
+if args.tuning_point:
+    if not args.production:
+        sys.exit('ERROR: --tuning-point needs --production')
+    if args.sample_seed is None:
+        args.sample_seed = TUNING_SAMPLE_SEED
+    if args.tank_dark is None:
+        args.tank_dark = 'off'
+    INPUT_PATH = TUNING_PNFS_INPUT + args.tuning_point + '/michel/'
+    job_label = args.production + '/' + args.tuning_point + '/'
+    SUBMIT_PATH = os.path.join('/exp/annie/data/users/dajana/mc-tuning/michel_macros', args.production, args.tuning_point)
+if args.macro_dir:
+    SUBMIT_PATH = args.macro_dir
+if args.n_jobs:
+    N_jobs = args.n_jobs
+if args.events_per_job:
+    events_per_job = args.events_per_job
+if args.tank_dark is None:
+    args.tank_dark = 'wcsim'
+
 total_events = int(N_jobs*events_per_job)
 
 print('\nYou have chosen:\n')
@@ -91,7 +136,7 @@ def create_macro(start, end, energy, direction, position):
 
 # Select which time window(s) to add dark noise to
 /DarkRate/SetDetectorElement tank
-/DarkRate/SetDarkMode 1
+TANK_DARK_RATE_LINE/DarkRate/SetDarkMode 1
 /DarkRate/SetDarkHigh 100000
 /DarkRate/SetDarkLow 0
 /DarkRate/SetDarkWindow 4000
@@ -114,7 +159,8 @@ def create_macro(start, end, energy, direction, position):
 
     root_file = '/WCSimIO/RootFile wcsim_' + job_number 
 
-    file.write(preamble)
+    tank_dark = '/DarkRate/SetDarkRate 0 kHz   # tank dark noise off: data-driven beam overlay in ToolAnalysis\n' if args.tank_dark == 'off' else ''
+    file.write(preamble.replace('TANK_DARK_RATE_LINE', tank_dark))
     file.write('\n')
     file.write('# root output file name\n')
     file.write(root_file)
@@ -153,11 +199,12 @@ vertex = [[], [], []]     # x, y, z
 # Load in GENIE information
 genie_data = load_genie()
 N_genie_events = len(genie_data) - 1
+rng = random.Random(args.sample_seed) if args.sample_seed is not None else random
 
 for i in range(total_events):
 
     # due to the limited number of events to chose from, randomly sample them for each job
-    random_event = random.randint(0, N_genie_events)
+    random_event = rng.randint(0, N_genie_events)
     
     vertex[0].append(genie_data[random_event][0])
     vertex[1].append(genie_data[random_event][1])
@@ -180,22 +227,50 @@ for i in range(N_jobs):
 
 time.sleep(1)
 
-# tar WCSim from persistent pnfs (same build used for AmBe — same binary, same sourceme)
-print('\ntar-ing WCSim for grid submission...\n')
-os.system('rm -rf ' + LOCAL_TARBALL)
-os.system('tar -czvf ' + LOCAL_TARBALL + ' --exclude="wcsim*.root" -C ' + WCSim_loc + ' WCSim')
-time.sleep(1)
+def md5(path):
+    h = hashlib.md5()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+genie_txt = os.path.join(BASE_DIR, 'dirt_muons_genie.txt')
+with open(os.path.join(SUBMIT_PATH, 'sampling.json'), 'w') as f:
+    json.dump(dict(genie_list=genie_txt, genie_md5=md5(genie_txt), sample_seed=args.sample_seed, n_jobs=N_jobs,
+                   events_per_job=events_per_job, tank_dark=args.tank_dark, tuning_point=args.tuning_point,
+                   wcsim_seed_base=TUNING_SEED_BASE if args.tuning_point else None), f, indent=1)
+
+if args.macro_dir:
+    print('\nmacros written to ' + SUBMIT_PATH + '; nothing staged or submitted\n')
+    sys.exit(0)
+
+jobs = args.jobs if args.jobs else list(range(N_jobs))
+
+if args.tuning_point:
+    tarball = TUNING_PNFS_INPUT + args.tuning_point + '/WCSim.tar.gz'
+    want = open(TUNING_TARBALL_LOCAL + args.tuning_point + '/WCSim.tar.gz.md5').read().split()[0]
+    if md5(tarball) != want:
+        sys.exit('ERROR: ' + tarball + ' does not have the recorded md5 ' + want)
+    os.system('python3 /exp/annie/app/users/dajana/AmBeNeutronsAnalysis/src/ambe/provenance.py snapshot'
+              ' --tag wcsim_michel_' + args.production + ' --out ' + INPUT_PATH + 'provenance --tarball ' + tarball)
+else:
+    # tar WCSim from persistent pnfs (same build used for AmBe — same binary, same sourceme)
+    print('\ntar-ing WCSim for grid submission...\n')
+    os.system('rm -rf ' + LOCAL_TARBALL)
+    os.system('tar -czvf ' + LOCAL_TARBALL + ' --exclude="wcsim*.root" -C ' + WCSim_loc + ' WCSim')
+    time.sleep(1)
 
 # Stage shared files to pnfs scratch (accessible from grid workers)
 print('\nStaging files to pnfs scratch...\n')
 os.system('mkdir -p ' + INPUT_PATH)
-os.system('mv ' + LOCAL_TARBALL + ' ' + INPUT_PATH + 'WCSim.tar.gz')
+if not args.tuning_point:
+    os.system('mv ' + LOCAL_TARBALL + ' ' + INPUT_PATH + 'WCSim.tar.gz')
 os.system('cp ' + SCRIPT_PATH + 'wcsim_container.sh ' + INPUT_PATH + 'wcsim_container.sh')
 os.system('cp ' + SCRIPT_PATH + 'run_job.sh ' + INPUT_PATH + 'run_job.sh')
 
 # Stage per-job mac files to pnfs scratch
 print('\nStaging per-job WCSim.mac files to pnfs scratch...\n')
-for i in range(N_jobs):
+for i in jobs:
     starting_event = i*events_per_job
     ending_event = (i+1)*events_per_job - 1
     job_number = str(starting_event) + '_' + str(ending_event)
@@ -204,11 +279,17 @@ for i in range(N_jobs):
 time.sleep(1)
 
 print('\nSending jobs...\n')
-for i in range(N_jobs):
+for i in jobs:
     starting_event = i*events_per_job
     ending_event = (i+1)*events_per_job - 1
     print('\n########## ' + str(starting_event) + '_' + str(ending_event) + ' ###########\n')
-    os.system('sh ' + SUBMIT_SCRIPT + ' ' + str(starting_event) + '_' + str(ending_event) + ' ' + job_label)
+    if args.tuning_point:
+        env = ('INPUT_PATH=' + INPUT_PATH + ' WCSIM_TARBALL=' + tarball + ' OUTPUT_FOLDER=' + TUNING_OUTPUT + job_label
+               + ' LIFETIME=' + args.lifetime + ' ')
+        os.system(env + 'sh ' + SUBMIT_SCRIPT + ' ' + str(starting_event) + '_' + str(ending_event) + ' ' + job_label
+                  + ' ' + str(TUNING_SEED_BASE + i))
+    else:
+        os.system('sh ' + SUBMIT_SCRIPT + ' ' + str(starting_event) + '_' + str(ending_event) + ' ' + job_label)
 
 
 print('\nJobs sent\n')

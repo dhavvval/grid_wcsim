@@ -12,6 +12,7 @@ GRIDUSER="dajana"
 
 # Argument passed through job submission 
 PART_NAME=$1
+SEED=$3
 
 # Create a dummy log file in the output directory
 DUMMY_OUTPUT_FILE=${CONDOR_DIR_OUTPUT}/${JOBSUBJOBID}_dummy_output 
@@ -41,6 +42,9 @@ echo "" >> ${DUMMY_OUTPUT_FILE}
 echo "contents of directory:" >> ${DUMMY_OUTPUT_FILE}
 ls -v >> ${DUMMY_OUTPUT_FILE}
 echo "" >> ${DUMMY_OUTPUT_FILE}
+echo "md5 of WCSim and WCSim.mac:" >> ${DUMMY_OUTPUT_FILE}
+md5sum WCSim WCSim.mac macros/tuning_parameters.mac >> ${DUMMY_OUTPUT_FILE}
+echo "" >> ${DUMMY_OUTPUT_FILE}
 
 echo "WCSim.mac contents:" >> ${DUMMY_OUTPUT_FILE}
 cat WCSim.mac >> ${DUMMY_OUTPUT_FILE}
@@ -48,7 +52,7 @@ echo "" >> ${DUMMY_OUTPUT_FILE}
 
 # generate random seed
 echo "random seed:" >> ${DUMMY_OUTPUT_FILE}
-let "a=$RANDOM"
+if [ -n "${SEED}" ]; then a=${SEED}; else let "a=$RANDOM"; fi
 b="/WCSim/random/seed"
 echo "$b $a" >> macros/setRandomParameters.mac
 echo "$b $a" >> ${DUMMY_OUTPUT_FILE}

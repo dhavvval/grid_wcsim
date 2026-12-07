@@ -1,0 +1,21 @@
+myLoadGeometry LoadGeometry ./configfiles/LoadGeometry/LoadGeometryConfig
+myLoadWCSim LoadWCSim ./configfiles/MichelWF/LoadWCSimConfig
+#myLoadGenieEvent LoadGenieEvent ./configfiles/MichelWF/LoadGenieEventConfig
+myMCParticleProperties MCParticleProperties ./configfiles/MichelWF/MCParticlePropertiesConfig
+myMCRecoEventLoader MCRecoEventLoader ./configfiles/MichelWF/MCRecoEventLoaderConfig
+
+
+myTimeClustering TimeClustering configfiles/MichelWF/TimeClusteringConfig
+myFindMrdTracks FindMrdTracks configfiles/MichelWF/FindMrdTracksConfig
+myPMTWaveformSim PMTWaveformSim configfiles/MichelWF/PMTWaveformSimConfig_beamclock
+myPhaseIIADCHitFinder PhaseIIADCHitFinder configfiles/MichelWF/PhaseIIADCHitFinderConfig
+myDummyTriggerHitsOverlay DummyTriggerHitsOverlay configfiles/MichelWF/DummyTriggerHitsOverlayConfig
+myClusterFinder ClusterFinder ./configfiles/MichelWF/ClusterFinderConfig
+myClusterClassifiers ClusterClassifiers ./configfiles/MichelWF/ClusterClassifiersConfig
+myEventSelector EventSelector ./configfiles/MichelWF/EventSelectorConfig
+#myCNNImage CNNImage ./configfiles/MichelWF/CNNImageConfig
+#myRingCounting PythonScript configfiles/MichelWF/RingCountingConfig
+myBackTracker BackTracker configfiles/MichelWF/BackTrackerConfig
+myANNIEEventTreeMaker ANNIEEventTreeMaker ./configfiles/MichelWF/ANNIEEventTreeMakerConfig
+#myAssignBunchTimingMC AssignBunchTimingMC ./configfiles/MichelWF/AssignBunchTimingMCConfig
+#myPhaseIITreeMaker PhaseIITreeMaker ./configfiles/MichelWF/PhaseIITreeMakerConfig

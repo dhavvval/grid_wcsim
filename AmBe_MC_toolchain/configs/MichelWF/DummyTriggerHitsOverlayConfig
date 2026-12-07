@@ -1,0 +1,6 @@
+verbosity 1
+OverlayFile configfiles/MichelWF/beamnoise_ext2.root
+TreeName Event
+HitStore WaveformMCHits
+Seed 0
+TimeOffset 0

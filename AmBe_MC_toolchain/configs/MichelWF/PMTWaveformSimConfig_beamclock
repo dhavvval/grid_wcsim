@@ -1,0 +1,8 @@
+verbosity 0
+PMTParameterFile configfiles/MichelWF/PMTWaveformLognormFit_TimeSmearing.csv
+useTimeSmearing 1
+Prewindow 80
+ReadoutWindow 200
+T0Offset 25
+TimeShift 970 # MC dirt muon cluster 34 ns (Stage 0 Michel pilot, TimeShift 0) -> data median 1004 ns (Doran dirt() cuts, 23,170 muons)
+MakeDebugFile 0

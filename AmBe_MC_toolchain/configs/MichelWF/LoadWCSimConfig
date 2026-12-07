@@ -1,0 +1,25 @@
+#LoadWCSim Config File
+# all variables retrieved with m_variables.Get() must be defined here!
+verbose 0
+
+# WCSim collaboration samples using GENIE (from James):
+#InputFile /pnfs/annie/persistent/simulations/wcsim/G1810a0211a/standard/<VOLUME>/pmt/wcsim_0.X.Y.root
+# where X = run number for the corresponding GENIE file (gntp.X.ghep.root)
+#       Y = offset multiple for GENIE event number
+
+#InputFile /pnfs/annie/persistent/simulations/wcsim/G1810a0211a/standard/tank/pmt/wcsim_0.99.1.root
+#InputFile /pnfs/annie/scratch/users/dajana/output/wcsim/AmBe/pmt_tilting_v1/QE_1.50/port5_z100QE_1.50/wcsim_0_999.root
+#InputFile /exp/annie/app/users/dajana/WCSim/build/wcsim_0.root
+#InputFile /pnfs/annie/scratch/users/dajana/output/wcsim/AmBe/pmt_tilting_v1/QE_1.50/port5_z0QE_1.50/wcsim_0_999.root
+#InputFile /exp/annie/app/users/dajana/Lucho_AmBe_WCSim/wcsimlucho_0.root
+#InputFile /exp/annie/app/users/dajana/WCSim/build/wcsimneutronwithoutdarknoise_0.root
+InputFile wcsim_placeholder.root
+WCSimVersion 3               ## should reflect the WCSim version of the files being loaded
+HistoricTriggeroffset 0      ## time offset of digits relative to the trigger
+UseDigitSmearedTime 0        ## whether to use smeared digit time (T), or true time of first photon (F)
+LappdNumStrips 60            ## num channels to construct from each LAPPD
+LappdStripLength 100         ## relative x position of each LAPPD strip, for dual-sided readout [mm]
+LappdStripSeparation 10      ## stripline separation, for calculating relative y position of each LAPPD strip [mm]
+PMTMask configfiles/LoadWCSim/DeadPMTIDs_p2v7.txt 
+ChankeyToPMTIDMap ./configfiles/BeamClusterAnalysisMC/Chankey_WCSimID_v7.txt
+SplitSubTriggers 0		# should subtriggers be loaded in separate Execute steps?
